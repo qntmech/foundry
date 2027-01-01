@@ -82022,10 +82022,15 @@ MA_PRIVATE ma_bool32 ma_dr_wav_init__internal(ma_dr_wav* pWav, ma_dr_wav_chunk_p
     }
     if (pWav->onTell != NULL && pWav->onSeek != NULL) {
         if (pWav->onSeek(pWav->pUserData, 0, MA_DR_WAV_SEEK_END) == MA_TRUE) {
-            ma_int64 fileSize;
-            if (pWav->onTell(pWav->pUserData, &fileSize)) {
-                if (dataChunkSize + pWav->dataChunkDataPos > (ma_uint64)fileSize) {
-                    dataChunkSize = (ma_uint64)fileSize - pWav->dataChunkDataPos;
+            // FOUNDRY PATCH: renamed from `fileSize`, which shadowed the
+            // function-scope `fileSize` declared above and tripped C4456 under
+            // /W4. Both are ma_int64 and this one is only read inside the block,
+            // so the rename is behaviour-preserving. Re-apply on any miniaudio
+            // upgrade that reintroduces the shadow.
+            ma_int64 endFileSize;
+            if (pWav->onTell(pWav->pUserData, &endFileSize)) {
+                if (dataChunkSize + pWav->dataChunkDataPos > (ma_uint64)endFileSize) {
+                    dataChunkSize = (ma_uint64)endFileSize - pWav->dataChunkDataPos;
                 }
             }
         } else {

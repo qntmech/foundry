@@ -15,7 +15,12 @@
 #define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
 
 #if defined(_WIN32)
-#define VK_USE_PLATFORM_WIN32_KHR
+// VK_USE_PLATFORM_WIN32_KHR is deliberately NOT defined here. nvrhi's CMake
+// exports it as a PUBLIC compile definition on nvrhi_vk, so it already arrives
+// on the command line for every target linking the Vulkan backend -
+// VulkanDispatch.cpp depends on that same propagation. Defining it again would
+// be a redefinition with a different body (C4005), because /D gives the macro
+// the value 1 while a bare #define gives it nothing.
 #define GLFW_EXPOSE_NATIVE_WIN32
 #define NOMINMAX
 #elif defined(__APPLE__)
