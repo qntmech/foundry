@@ -16,7 +16,8 @@ any mouse input.
 - **Engine core** — C++20 static library; CMake + Ninja on all platforms;
   code style derived from [TheCherno/Hazel](https://github.com/TheCherno/Hazel).
 - **Scene/ECS** — entt-based entities and components, JSON scene
-  serialization.
+  serialization, and JSON prefabs (reusable entity templates) discovered
+  by an asset library from a project's content paths.
 - **Renderer** — nvrhi (Vulkan): PBR metallic-roughness materials, IBL from
   Poly Haven HDRIs, soft shadow maps, SSAO, HDR pipeline with tonemapping,
   glTF mesh import (cgltf).
@@ -30,9 +31,6 @@ any mouse input.
   (Lua console + CLI flags) for AI-driven workflows.
 - **Testing** — Catch2 unit tests for every module plus an all-features
   test scene, all headless and automated.
-
-Planned: JSON prefab assets (reusable entity templates) and an asset
-management layer.
 
 ## Building
 
@@ -64,6 +62,18 @@ The runtime additionally takes `--frames <count>`, which bounds the run so
 a headless smoke test terminates by itself. The editor has no frame bound
 and runs until closed, so bound it externally when scripting it.
 
+`projects/test` ships a sample game built entirely through the automation
+API — no mouse input and no scene editing:
+
+```bash
+./build/debug/bin/FoundryEditor.exe --project projects/test \
+  --script scripts/tetris_bootstrap.lua
+```
+
+It autoplays as a self-playing demo; the first key press hands control to
+you. `--script` is project-relative, so the path is relative to
+`--project`.
+
 ## Repository layout
 
 ```
@@ -72,7 +82,7 @@ Foundry/          Core engine static library (Core, Scene, Renderer,
 FoundryEditor/    Editor executable
 FoundryRuntime/   Runtime executable
 tests/            Catch2 unit tests + all-features test scene
-assets/           HDRIs, models, textures, audio and GLSL shaders
+assets/           HDRIs, models, textures, audio, prefabs and GLSL shaders
 projects/         Game projects (project.json + scenes + scripts)
 vendor/           Vendored dependencies (Lua, miniaudio, stb, ImGuizmo)
 cmake/            Dependency pins (FoundryDependencies.cmake)

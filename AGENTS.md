@@ -90,11 +90,36 @@ ctest --test-dir build/debug --output-on-failure
   `swap_and_pop`; no `= delete` copy ops without defaulted moves.
 - Serialization: register with `Scene::RegisterComponentType<T>("Tag")`;
   the tag is the stable JSON key; UUIDs are minted at `CreateEntity`.
+- **A prefab is a scene, not a second format.** A `.fprefab.json` file is
+  the same `{ version, name, entities }` document `Scene::Deserialize`
+  reads, and `InstantiatePrefab` reuses its per-entity path
+  (`AppendEntityFromJson`) instead of growing a second deserializer. The
+  only difference is `keepUuid`: dropping one prefab twice must produce
+  two entities the registry can tell apart.
+- Placement is an offset applied to every transform, because the entity
+  list is **flat** — there is no `Parent`/`GetChild`/`Children`.
+- `AssetLibrary` manages **prefabs only**, deliberately. Search paths are
+  ordered and the first root holding a name wins, so a project's prefabs
+  shadow the engine's; an unparseable file is skipped rather than blanking
+  the whole library.
+- The `.fprefab` suffix convention is owned by `Prefab.h` as
+  `inline constexpr`. Two matching literals in two files drift silently.
 - Scripting: Lua 5.4 via sol2; scripts implement OnCreate/OnUpdate/OnDestroy.
 - Logging `FZ_LOG_*` only; asserts `FZ_CORE_ASSERT` (engine) / `REQUIRE`
   (tests); all paths through `FileSystem` (project-relative).
 - GPU-bearing tests build the device through the engine path:
   headless `Foundry::Window` → `Foundry::Device` → `GetDevice()`.
+- CPU-heavy one-shot work fans out through `Foundry::ParallelFor`
+  (`Core/Parallel.h`): indices are claimed from an atomic counter rather
+  than cut into bands, because per-index cost is wildly uneven, and the
+  calling thread participates — worker count is
+  `hardware_concurrency() - 1`, the same reservation PhysicsWorld makes
+  for Jolt's job system. A body is entered concurrently, so it must not
+  share mutable state across indices.
+- Both executables log `startup:` phase timings against a
+  `c_ProcessStart` steady-clock reference. Keep that convention when
+  adding a phase: it is what localised the 80 s environment load to the
+  HDRI convolution, and re-measuring it after the fix costs one run.
 - Tests resolve assets via `FOUNDRY_TEST_SOURCE_DIR` +
   `FileSystem::SetProjectPath`.
 - A Catch2 name filter needs a **trailing wildcard**: `"ProjectExporter"`
@@ -137,21 +162,35 @@ than assuming the first was sufficient.
 
 ## Automation API
 
-The editor exposes its Lua surface through `RegisterAutomationBindings` —
-currently **18 bindings**: `OpenProject`, `SaveProject`, `ExportProject`,
-`Log`, `Play`, `Stop`, `IsPlaying`, `GetEntity`, `GetEntities`,
-`SelectEntity`, `RenameEntity`, `SetPosition`, `SetRotation`, `SetScale`,
-`AddMeshRenderer`, `AddRigidBody`, `AddAudioSource`, `AddScript`.
+Two `set_function` sites define the whole Lua surface:
+`EditorApplication::RegisterAutomationBindings` (21 editor bindings) and
+`ScriptBindings` (5 bindings every script gets). **26 in total.**
 
-The one gap that matters: **`EditorApplication::CreateEntity` exists as a
-C++ method but has no Lua binding**, and neither does `DestroyEntity`. The
-scene-building machinery is therefore already there and only the `sol`
-wrapper is missing — building a sample game from scratch is a binding
-exercise, not an engine feature.
+- **Editor** — `OpenProject`, `SaveProject`, `ExportProject`, `Log`,
+  `Play`, `Stop`, `IsPlaying`, `GetEntity`, `GetEntities`,
+  `SelectEntity`, `RenameEntity`, `SetPosition`, `SetRotation`,
+  `SetScale`, `AddMeshRenderer`, `SetColor`, `AddRigidBody`,
+  `AddAudioSource`, `AddScript`, `GetPrefabNames`, `InstantiatePrefab`.
+- **Shared** — `CreateEntity`, `DestroyEntity`, `IsKeyDown`,
+  `IsKeyPressed`, `IsKeyReleased`.
+
+Binding shapes worth knowing before adding one:
+
+- `GetEntities` returns userdata Lua **cannot iterate**; `GetPrefabNames`
+  returns a `sol::table` precisely for that reason. Return a table.
+- `AddMeshRenderer` is a void binding, so it reports no success value.
+- Lua's standard library is opened with **only `base, math, string,
+  table`** (`ScriptBindings.cpp`), so `io` and `os` are nil globals. Probe
+  scripts must use `print(string.format(...))`, never `io.write`.
+- `--script` is **project-relative**: pass `scripts/foo.lua`, not
+  `projects/test/scripts/foo.lua`.
 
 A headless editor run has **no frame bound**: it runs until the window
 closes, so bound it with an external `timeout` when driving it from a
-script. The runtime's `--frames` is the model to copy if that ever changes.
+script. Exit code **124 is the expected result**, not a failure — it
+means the script finished and the window was still open. Startup is
+~6 s, so a `timeout` below ~30 s can kill the process before the script
+ever runs and the log looks empty.
 
 ## Pitfalls
 
@@ -177,6 +216,11 @@ script. The runtime's `--frames` is the model to copy if that ever changes.
   `LNK2019`, `error C` to triage.
 - nvrhi one-shot uploads: `writeTexture` lives on `ICommandList`;
   `createShader` takes raw SPIR-V; stage enum is `ShaderType::Pixel`.
+- `clang-format` on PATH is an ARM64 3.9.1 that cannot parse this
+  `.clang-format`. Use the x64 BuildTools copy
+  (`.../VC/Tools/Llvm/x64/bin/clang-format.exe`, 19.1.5).
+- `bc` is not installed in the MSYS shell; do the arithmetic in Python or
+  read the millisecond timestamps the engine already logs.
 
 ## Git
 
