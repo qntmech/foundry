@@ -124,11 +124,17 @@ namespace Foundry
 		AudioDevice m_AudioDevice;
 		std::unique_ptr<ScriptBindings> m_ScriptBindings;
 
-		entt::registry m_Registry;
+		// Also declared before m_Registry, for the same reason read from the
+		// other direction: destroying the registry runs every component
+		// destructor, and a ScriptComponent's OnDestroy is handed an Entity that
+		// resolves its name through this vector. With the registry declared first
+		// the vector was already gone and every OnDestroy reported an empty name.
 		std::vector<EntityInfo> m_Entities;
 		std::vector<entt::entity> m_UpdateHandles;
 		std::vector<ComponentTypeEntry> m_ComponentTypes;
 		std::string m_Name;
+
+		entt::registry m_Registry;
 	};
 
 } // namespace Foundry

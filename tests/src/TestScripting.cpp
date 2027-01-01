@@ -164,3 +164,85 @@ TEST_CASE("Broken scripts do not crash the scene", "[scripting]")
 
 	REQUIRE(entity.IsValid());
 }
+
+TEST_CASE("Input bindings resolve key names and raw numbers", "[scripting][input]")
+{
+	Scene scene;
+	Entity entity = scene.CreateEntity("InputProbe");
+	entity.AddComponent<TransformComponent>();
+
+	// Input::Update(nullptr) is the established no-window idiom, so every key
+	// reads false here. What this asserts is that the bindings exist, accept
+	// both a name and a raw GLFW number, and resolve an unrecognised name to
+	// "no such key" instead of throwing. Key STATE needs a real window and is
+	// covered by the [input] cases in TestPlatform.cpp.
+	const std::filesystem::path script = WriteScript("input-probe", R"(
+		_G.downByName = IsKeyDown("left")
+		_G.pressedByName = IsKeyPressed("SPACE")
+		_G.releasedByName = IsKeyReleased("a")
+		_G.downByNumber = IsKeyDown(352)
+		_G.unknownName = IsKeyDown("not-a-key")
+		_G.returnsBoolean = type(IsKeyDown("left")) == "boolean"
+	)");
+	entity.AddComponent<ScriptComponent>(script.string());
+
+	const Timestep timestep{0.016f};
+	scene.Update(timestep);
+
+	const sol::table globals = Globals(scene);
+
+	REQUIRE(globals["downByName"].get<bool>() == false);
+	REQUIRE(globals["pressedByName"].get<bool>() == false);
+	REQUIRE(globals["releasedByName"].get<bool>() == false);
+	REQUIRE(globals["downByNumber"].get<bool>() == false);
+	REQUIRE(globals["unknownName"].get<bool>() == false);
+	REQUIRE(globals["returnsBoolean"].get<bool>() == true);
+}
+
+TEST_CASE("The Tetris sample plays through ScriptComponent", "[scripting][tetris]")
+{
+	Scene scene;
+
+	// Absolute path: FileSystem::Resolve passes absolute paths through, so the
+	// game runs whatever project directory the test happens to leave set.
+	const std::filesystem::path gameScript =
+	    std::filesystem::path(FOUNDRY_TEST_SOURCE_DIR) / "projects" / "test" / "scripts" / "tetris.lua";
+	REQUIRE(std::filesystem::exists(gameScript));
+
+	Entity entity = scene.CreateEntity("TetrisTest");
+	entity.AddComponent<TransformComponent>();
+	entity.AddComponent<ScriptComponent>(gameScript.string());
+
+	// A coarse timestep on purpose. Gravity is measured in simulated seconds,
+	// and the 0.75 s drop interval takes three 0.25 s frames rather than
+	// forty-five 1/60 s ones, so this exercises dozens of pieces -- locking,
+	// clearing and scoring -- instead of a fraction of the first one.
+	const Timestep timestep{0.25f};
+	for (int frame = 0; frame < 1200; ++frame)
+	{
+		scene.Update(timestep);
+	}
+
+	const sol::table globals = Globals(scene);
+
+	const sol::table state = globals["Tetris"];
+	REQUIRE(state.valid());
+
+	const sol::function cellCount = globals["TetrisCellCount"];
+	REQUIRE(cellCount.valid());
+
+	const int pieces = state["pieces"].get<int>();
+	const int cells = cellCount().get<int>();
+
+	// Autoplay is on and no key is ever pressed, so the heuristic has to place
+	// pieces and settle them into the well.
+	REQUIRE(pieces > 1);
+	REQUIRE(cells > 0);
+
+	// OnDestroy runs from the component destructor, so destroy explicitly rather
+	// than waiting for the scene to tear down. The name it reports has to be the
+	// entity's real one: Scene used to destroy its entity list before the
+	// registry, which left every OnDestroy reporting an empty name.
+	scene.DestroyEntity(entity);
+	REQUIRE(state["destroyedName"].get<std::string>() == "TetrisTest");
+}

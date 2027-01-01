@@ -822,6 +822,21 @@ namespace FoundryEditor
 		                    {
 			                    AddMeshRenderer(entity, path);
 		                    });
+
+		// Albedo is already a scene property the inspector panels and the
+		// scene loader write, so a script needs it too: without it every
+		// entity a script creates renders in the default albedo, and a game
+		// built purely through the automation API cannot tell its pieces
+		// apart.
+		state->set_function("SetColor",
+		                    [](const Entity& entity, float r, float g, float b, float a)
+		                    {
+			                    if (auto* renderer = entity.TryGetComponent<MeshRendererComponent>())
+			                    {
+				                    renderer->SetAlbedoFactor(glm::vec4(r, g, b, a));
+			                    }
+		                    });
+
 		state->set_function("AddScript",
 		                    [this](const Entity& entity, const std::string& path)
 		                    {

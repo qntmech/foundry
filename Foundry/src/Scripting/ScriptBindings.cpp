@@ -1,6 +1,8 @@
 #include <Foundry/Scripting/ScriptBindings.h>
 
+#include <Foundry/Core/Log.h>
 #include <Foundry/Physics/PhysicsWorld.h>
+#include <Foundry/Platform/Input.h>
 #include <Foundry/Scene/AudioSourceComponent.h>
 #include <Foundry/Scene/Entity.h>
 #include <Foundry/Scene/RigidBodyComponent.h>
@@ -11,6 +13,10 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <sol/sol.hpp>
+
+#include <cctype>
+#include <string>
+#include <unordered_map>
 
 namespace Foundry
 {
@@ -24,6 +30,76 @@ namespace Foundry
 		sol::table MakeQuat(sol::state& state, const glm::quat& value)
 		{
 			return state.create_table_with("x", value.x, "y", value.y, "z", value.z, "w", value.w);
+		}
+
+		// Lua scripts should not have to know GLFW's integer key constants, so
+		// keys are named here. The input bindings also accept a raw GLFW number
+		// for anything this table misses, which keeps it an optimisation rather
+		// than a ceiling on what a script can bind.
+		std::unordered_map<std::string, int> MakeKeyNames()
+		{
+			std::unordered_map<std::string, int> names = {
+			    {"backspace", GLFW_KEY_BACKSPACE},
+			    {"enter", GLFW_KEY_ENTER},
+			    {"tab", GLFW_KEY_TAB},
+			    {"escape", GLFW_KEY_ESCAPE},
+			    {"space", GLFW_KEY_SPACE},
+			    {"leftshift", GLFW_KEY_LEFT_SHIFT},
+			    {"rightshift", GLFW_KEY_RIGHT_SHIFT},
+			    {"leftcontrol", GLFW_KEY_LEFT_CONTROL},
+			    {"rightcontrol", GLFW_KEY_RIGHT_CONTROL},
+			    {"leftalt", GLFW_KEY_LEFT_ALT},
+			    {"rightalt", GLFW_KEY_RIGHT_ALT},
+			    {"left", GLFW_KEY_LEFT},
+			    {"right", GLFW_KEY_RIGHT},
+			    {"up", GLFW_KEY_UP},
+			    {"down", GLFW_KEY_DOWN},
+			    {"pageup", GLFW_KEY_PAGE_UP},
+			    {"pagedown", GLFW_KEY_PAGE_DOWN},
+			    {"home", GLFW_KEY_HOME},
+			    {"end", GLFW_KEY_END},
+			    {"insert", GLFW_KEY_INSERT},
+			    {"delete", GLFW_KEY_DELETE},
+			};
+
+			// Letters and digits are contiguous in GLFW's enum, so they are
+			// generated rather than listed.
+			for (int letter = 0; letter < 26; ++letter)
+				names[std::string(1, static_cast<char>('a' + letter))] = GLFW_KEY_A + letter;
+			for (int digit = 0; digit < 10; ++digit)
+				names[std::string(1, static_cast<char>('0' + digit))] = GLFW_KEY_0 + digit;
+
+			return names;
+		}
+
+		const std::unordered_map<std::string, int> s_KeyNames = MakeKeyNames();
+
+		// Accepts a key name or a raw GLFW number. An unrecognised name resolves
+		// to -1, which Input reads as "no such key" rather than throwing, so a
+		// typo in a script costs a dead key instead of a crash.
+		int ResolveKey(const sol::object& key)
+		{
+			if (key.is<int>())
+				return key.as<int>();
+
+			if (!key.is<std::string>())
+				return -1;
+
+			const std::string name = key.as<std::string>();
+
+			std::string lowered = name;
+			std::transform(lowered.begin(), lowered.end(), lowered.begin(),
+			               [](unsigned char character)
+			               {
+				               return static_cast<char>(std::tolower(character));
+			               });
+
+			const auto it = s_KeyNames.find(lowered);
+			if (it != s_KeyNames.end())
+				return it->second;
+
+			FZ_LOG_WARN("Unknown key name '{}' in an input binding", name);
+			return -1;
 		}
 	} // namespace
 
@@ -227,6 +303,25 @@ namespace Foundry
 		                     [this](const Entity& entity)
 		                     {
 			                     m_Scene->DestroyEntity(entity);
+		                     });
+
+		// Keyboard state, by name or by raw GLFW number. Input is static and
+		// refreshed once per frame by Application::Update, so these read the
+		// frame the script is running in.
+		m_State.set_function("IsKeyDown",
+		                     [](const sol::object& key)
+		                     {
+			                     return Input::IsKeyDown(ResolveKey(key));
+		                     });
+		m_State.set_function("IsKeyPressed",
+		                     [](const sol::object& key)
+		                     {
+			                     return Input::IsKeyPressed(ResolveKey(key));
+		                     });
+		m_State.set_function("IsKeyReleased",
+		                     [](const sol::object& key)
+		                     {
+			                     return Input::IsKeyReleased(ResolveKey(key));
 		                     });
 	}
 } // namespace Foundry
