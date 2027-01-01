@@ -211,7 +211,17 @@ namespace Foundry
 		m_State.set_function("CreateEntity",
 		                     [this](const std::string& name)
 		                     {
-			                     return m_Scene->CreateEntity(name);
+			                     Entity entity = m_Scene->CreateEntity(name);
+
+			                     // Scene::CreateEntity deliberately adds no components, which
+			                     // is right for the editor and the scene loader - both add what
+			                     // they need. From Lua it is wrong: an entity with no transform
+			                     // makes SetPosition/SetRotation/SetScale silently no-op and
+			                     // GetPosition report the origin, so every script-created entity
+			                     // looked broken. The editor's CreateEntity has the same guard.
+			                     entity.AddComponent<TransformComponent>();
+
+			                     return entity;
 		                     });
 		m_State.set_function("DestroyEntity",
 		                     [this](const Entity& entity)

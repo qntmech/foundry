@@ -1,0 +1,141 @@
+{
+	"version": 1,
+	"name": "Foundry All-Features Test Scene",
+	"entities": [
+		{
+			"name": "Ground",
+			"components": [
+				{
+					"type": "Transform",
+					"properties": { "position": [0.0, -0.5, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [16.0, 1.0, 16.0] }
+				},
+				{
+					"type": "MeshRenderer",
+					"properties": { "meshAsset": "../../assets/models/cube.gltf", "albedoFactor": [0.32, 0.34, 0.36, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.95 }
+				},
+				{
+					"type": "RigidBody",
+					"properties": { "shape": "Box", "shapeA": 8.0, "shapeB": 0.5, "shapeC": 8.0, "motionType": "Static", "layer": 0 }
+				}
+			]
+		},
+		{
+			"name": "DynamicCube",
+			"components": [
+				{
+					"type": "Transform",
+					"properties": { "position": [0.0, 4.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0] }
+				},
+				{
+					"type": "MeshRenderer",
+					"properties": { "meshAsset": "../../assets/models/cube.gltf", "albedoFactor": [0.85, 0.25, 0.20, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.60 }
+				},
+				{
+					"type": "RigidBody",
+					"properties": { "shape": "Box", "shapeA": 0.5, "shapeB": 0.5, "shapeC": 0.5, "motionType": "Dynamic", "layer": 1, "massOverride": true, "mass": 1.0 }
+				}
+			]
+		},
+		{
+			"name": "PhysicsSphere",
+			"components": [
+				{
+					"type": "Transform",
+					"properties": { "position": [2.5, 5.0, -1.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0] }
+				},
+				{
+					"type": "MeshRenderer",
+					"properties": { "meshAsset": "../../assets/models/cube.gltf", "albedoFactor": [0.20, 0.45, 0.85, 1.0], "metallicFactor": 0.1, "roughnessFactor": 0.35 }
+				},
+				{
+					"type": "RigidBody",
+					"properties": { "shape": "Sphere", "shapeA": 0.5, "shapeB": 0.0, "shapeC": 0.0, "motionType": "Dynamic", "layer": 1, "massOverride": true, "mass": 2.0 }
+				}
+			]
+		},
+		{
+			"name": "PhysicsCapsule",
+			"components": [
+				{
+					"type": "Transform",
+					"properties": { "position": [-2.5, 6.0, 1.5], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0] }
+				},
+				{
+					"type": "MeshRenderer",
+					"properties": { "meshAsset": "../../assets/models/cube.gltf", "albedoFactor": [0.25, 0.75, 0.35, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.50 }
+				},
+				{
+					"type": "RigidBody",
+					"properties": { "shape": "Capsule", "shapeA": 0.4, "shapeB": 0.6, "motionType": "Dynamic", "layer": 1 }
+				}
+			]
+		},
+		{
+			"name": "KinematicPlatform",
+			"components": [
+				{
+					"type": "Transform",
+					"properties": { "position": [0.0, 2.0, -4.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [4.0, 0.5, 4.0] }
+				},
+				{
+					"type": "MeshRenderer",
+					"properties": { "meshAsset": "../../assets/models/cube.gltf", "albedoFactor": [0.75, 0.65, 0.25, 1.0], "metallicFactor": 0.4, "roughnessFactor": 0.45 }
+				},
+				{
+					"type": "RigidBody",
+					"properties": { "shape": "Box", "shapeA": 2.0, "shapeB": 0.25, "shapeC": 2.0, "motionType": "Kinematic", "layer": 0 }
+				}
+			]
+		},
+		{
+			"name": "MainCamera",
+			"components": [
+				{
+					"type": "Transform",
+					"properties": { "position": [7.0, 5.0, 7.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0] }
+				},
+				{
+					"type": "Camera",
+					"properties": { "fov": 45.0, "nearClip": 0.1, "farClip": 100.0, "aspectRatio": 1.7777778 }
+				}
+			]
+		},
+		{
+			"name": "ToneEmitter",
+			"components": [
+				{
+					"type": "Transform",
+					"properties": { "position": [0.0, 1.5, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0] }
+				},
+				{
+					"type": "AudioSource",
+					"properties": {
+						"filePath": "../../assets/audio/test_tone.wav",
+						"autoPlay": true,
+						"looping": false,
+						"volume": 0.5,
+						"pitch": 1.0,
+						"spatialization": true,
+						"attenuationModel": "Linear",
+						"minDistance": 1.0,
+						"maxDistance": 40.0,
+						"rolloff": 1.0
+					}
+				}
+			]
+		},
+		{
+			"name": "ScriptedEntity",
+			"components": [
+				{
+					"type": "Transform",
+					"properties": { "position": [4.0, 1.0, 4.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0] }
+				},
+				{
+					"type": "Script",
+					"properties": { "script": "scripts/scripted_demo.lua" }
+				}
+			]
+		}
+	]
+}

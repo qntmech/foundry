@@ -82,7 +82,12 @@ namespace Foundry
 			renderState.rasterState.setCullBack().setFrontCounterClockwise(true);
 			desc.setRenderState(renderState);
 
-			desc.bindingLayouts = {m_PerFrameLayout.Get()};
+			// The shadow pass binds the per-object set as well as the per-frame
+			// one (Renderer::RecordShadowPass adds both), because shadow.vert
+			// needs mesh.model to place each caster in world space. A pipeline
+			// that declares fewer layouts than the state provides fails
+			// setGraphicsState outright, which silently emptied the shadow map.
+			desc.bindingLayouts = {m_PerFrameLayout.Get(), m_PerObjectLayout.Get()};
 
 			nvrhi::FramebufferInfo framebufferInfo;
 			framebufferInfo.setDepthFormat(nvrhi::Format::D32);
@@ -346,6 +351,12 @@ namespace Foundry
 		shadowDesc.setFormat(nvrhi::Format::D32);
 		shadowDesc.setDebugName("ShadowMap");
 		shadowDesc.isRenderTarget = true;
+		// The shadow pass writes this map and every lit fragment samples it
+		// before the frame ends, so ShaderResource is the state it is genuinely
+		// left in. Without an initial state nvrhi seeds tracking at Unknown and
+		// has no prior state to barrier from, logging "Unknown prior state" on
+		// the map's first use every frame.
+		shadowDesc.enableAutomaticStateTracking(nvrhi::ResourceStates::ShaderResource);
 		m_ShadowMap = device->createTexture(shadowDesc);
 
 		nvrhi::FramebufferDesc framebufferDesc;
@@ -379,6 +390,9 @@ namespace Foundry
 		colorDesc.setFormat(nvrhi::Format::RGBA16_FLOAT);
 		colorDesc.setDebugName("SceneColor");
 		colorDesc.isRenderTarget = true;
+		// Sampled by SSAO and the tone mapper before the frame ends - see
+		// CreateShadowResources for why the initial state has to be set.
+		colorDesc.enableAutomaticStateTracking(nvrhi::ResourceStates::ShaderResource);
 		m_SceneColor = device->createTexture(colorDesc);
 
 		nvrhi::TextureDesc depthDesc;
@@ -387,6 +401,8 @@ namespace Foundry
 		depthDesc.setFormat(nvrhi::Format::D32);
 		depthDesc.setDebugName("SceneDepth");
 		depthDesc.isRenderTarget = true;
+		// Sampled by SSAO before the frame ends; see CreateShadowResources.
+		depthDesc.enableAutomaticStateTracking(nvrhi::ResourceStates::ShaderResource);
 		m_SceneDepth = device->createTexture(depthDesc);
 
 		nvrhi::TextureDesc occlusionDesc;
@@ -395,6 +411,9 @@ namespace Foundry
 		occlusionDesc.setFormat(nvrhi::Format::R8_UNORM);
 		occlusionDesc.setDebugName("Occlusion");
 		occlusionDesc.isRenderTarget = true;
+		// Sampled by the tone mapper before the frame ends; see
+		// CreateShadowResources.
+		occlusionDesc.enableAutomaticStateTracking(nvrhi::ResourceStates::ShaderResource);
 		m_OcclusionTexture = device->createTexture(occlusionDesc);
 
 		nvrhi::FramebufferDesc sceneFramebufferDesc;

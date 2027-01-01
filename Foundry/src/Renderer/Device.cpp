@@ -485,6 +485,11 @@ namespace Foundry
 			textureDesc.setHeight(extent.height);
 			textureDesc.setIsRenderTarget(true);
 			textureDesc.setDebugName(std::format("Swap chain image {}", i));
+			// nvrhi only ever sees this image as a colour attachment - the
+			// present in EndFrame is a raw vkQueuePresentKHR it never observes -
+			// so RenderTarget is the honest initial state. Left at Unknown it
+			// logged "Unknown prior state" for the image on every frame.
+			textureDesc.enableAutomaticStateTracking(nvrhi::ResourceStates::RenderTarget);
 
 			m_SwapchainImages[i].m_Image = images[i];
 			m_SwapchainImages[i].m_Texture =
