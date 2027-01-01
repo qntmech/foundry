@@ -23,5 +23,13 @@ namespace Foundry
 
 		// Reads a whole file; returns an empty string when it cannot be opened.
 		static std::string ReadFile(const std::filesystem::path& path);
+
+		// The full path of this process's executable, and the directory it
+		// lives in. Empty when the platform cannot report one. Export uses the
+		// directory to find the runtime executable and the loader DLLs beside
+		// it, which is why it is a FileSystem concern rather than an editor
+		// one: every executable resolves its neighbours the same way.
+		static std::filesystem::path GetExecutablePath();
+		static std::filesystem::path GetExecutableDirectory();
 	};
 }

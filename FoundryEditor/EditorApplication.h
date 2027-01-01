@@ -87,6 +87,13 @@ namespace FoundryEditor
 		bool SaveProjectAs(const std::string& path);
 		const std::string& GetProjectPath() const { return m_ProjectPath; }
 
+		// Bakes the open project into a distributable folder: the runtime
+		// executable, the loader DLLs beside it, and every directory the game
+		// reads, laid out exactly as the project expects. The runtime is found
+		// beside this executable, which is where every preset puts it, so the
+		// caller never has to say where to look.
+		bool ExportProject(const std::string& outputDirectory);
+
 		// --- Scene editing -------------------------------------------------
 		// Every mutation the hierarchy and inspector panels perform lives
 		// here, so the automation API calls the exact same code paths.

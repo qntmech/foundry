@@ -17,6 +17,7 @@
 #include <Foundry/Core/Base.h>
 #include <Foundry/Core/FileSystem.h>
 #include <Foundry/Core/Log.h>
+#include <Foundry/Core/ProjectExporter.h>
 #include <Foundry/Core/UUID.h>
 #include <Foundry/Physics/PhysicsWorld.h>
 #include <Foundry/Platform/Input.h>
@@ -476,7 +477,15 @@ namespace FoundryEditor
 
 	bool EditorApplication::OpenProject(const std::string& path)
 	{
-		const std::filesystem::path projectFile(path);
+		std::filesystem::path projectFile(path);
+
+		// A directory is shorthand for the manifest inside it, so the editor
+		// and the runtime accept the same --project argument. Without this a
+		// directory passes exists() and then fails to open as a file, which
+		// reports "could not open" for a path that is plainly there.
+		if (std::filesystem::is_directory(projectFile))
+			projectFile /= "project.json";
+
 		if (!std::filesystem::exists(projectFile))
 		{
 			FZ_LOG_ERROR("OpenProject: '{}' does not exist", path);
@@ -590,6 +599,61 @@ namespace FoundryEditor
 		m_Scene->SaveToFile(sceneFile);
 
 		FZ_LOG_INFO("Saved project '{}'", m_ProjectPath);
+		return true;
+	}
+
+	bool EditorApplication::ExportProject(const std::string& outputDirectory)
+	{
+		if (m_ProjectPath.empty())
+		{
+			FZ_LOG_ERROR("ExportProject: no project is open");
+			return false;
+		}
+
+		if (outputDirectory.empty())
+		{
+			FZ_LOG_ERROR("ExportProject: no output directory was supplied");
+			return false;
+		}
+
+		// The runtime is the sibling of this executable: every preset places
+		// both in bin/, so the editor finds it rather than being told where to
+		// look. A missing runtime degrades to a content-only export instead of
+		// failing, because the content is still worth shipping.
+		std::filesystem::path runtimeExecutable;
+		const std::filesystem::path executableDirectory = FileSystem::GetExecutableDirectory();
+		if (!executableDirectory.empty())
+		{
+#if defined(_WIN32)
+			const std::filesystem::path candidate = executableDirectory / "FoundryRuntime.exe";
+#else
+			const std::filesystem::path candidate = executableDirectory / "FoundryRuntime";
+#endif
+			if (std::filesystem::is_regular_file(candidate))
+				runtimeExecutable = candidate;
+			else
+				FZ_LOG_WARN("ExportProject: '{}' not found — exporting content only", candidate.string());
+		}
+
+		ExportSpecification specification;
+		specification.m_ProjectFile = m_ProjectPath;
+		specification.m_OutputDirectory = outputDirectory;
+		specification.m_ContentDirectories.reserve(m_ContentDirectories.size());
+		for (const std::string& directory : m_ContentDirectories)
+			specification.m_ContentDirectories.push_back(std::filesystem::path(directory));
+		specification.m_RuntimeExecutable = runtimeExecutable;
+
+		const ExportResult result = ProjectExporter::Export(specification);
+		if (!result.m_Success)
+		{
+			FZ_LOG_ERROR("ExportProject: {}", result.m_Error);
+			return false;
+		}
+
+		FZ_LOG_INFO("Exported project to '{}' ({} files). Launch with: FoundryRuntime --project \"{}\"",
+		            std::filesystem::weakly_canonical(outputDirectory).string(), result.m_FileCount,
+		            result.m_ProjectFile.string());
+
 		return true;
 	}
 
@@ -801,6 +865,11 @@ namespace FoundryEditor
 		                    [this]
 		                    {
 			                    return SaveProject();
+		                    });
+		state->set_function("ExportProject",
+		                    [this](const std::string& outputDirectory)
+		                    {
+			                    return ExportProject(outputDirectory);
 		                    });
 
 		state->set_function("Log",
@@ -1347,6 +1416,8 @@ namespace FoundryEditor
 					SaveProject();
 				if (ImGui::MenuItem("Save Project As..."))
 					ImGui::OpenPopup("Save Project As");
+				if (ImGui::MenuItem("Export Project...", nullptr, false, !m_ProjectPath.empty()))
+					ImGui::OpenPopup("Export Project");
 				ImGui::Separator();
 				if (ImGui::MenuItem("Exit"))
 					m_Running = false;
@@ -1396,6 +1467,7 @@ namespace FoundryEditor
 		// The dialogs live outside the menu so their state survives a frame.
 		static std::string openPath;
 		static std::string savePath;
+		static std::string exportPath;
 
 		if (ImGui::BeginPopup("Open Project"))
 		{
@@ -1424,6 +1496,22 @@ namespace FoundryEditor
 			if (ImGui::Button("Save") && !savePath.empty())
 			{
 				SaveProjectAs(savePath);
+				ImGui::CloseCurrentPopup();
+			}
+			ImGui::EndPopup();
+		}
+
+		if (ImGui::BeginPopup("Export Project"))
+		{
+			ImGui::SetNextItemWidth(320.0f);
+			char exportBuffer[256];
+			std::snprintf(exportBuffer, sizeof(exportBuffer), "%s", exportPath.c_str());
+			if (ImGui::InputText("##ExportPath", exportBuffer, IM_ARRAYSIZE(exportBuffer)))
+				exportPath = exportBuffer;
+
+			if (ImGui::Button("Export") && !exportPath.empty())
+			{
+				ExportProject(exportPath);
 				ImGui::CloseCurrentPopup();
 			}
 			ImGui::EndPopup();
