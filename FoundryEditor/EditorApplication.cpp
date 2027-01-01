@@ -44,6 +44,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -61,6 +62,16 @@ namespace FoundryEditor
 
 	namespace
 	{
+		// Process-start reference for the startup attribution timers. Matches
+		// FoundryRuntime's, so both executables report their phases identically
+		// and a slow startup can be bisected without re-instrumenting.
+		const std::chrono::steady_clock::time_point c_ProcessStart = std::chrono::steady_clock::now();
+
+		double ElapsedMs()
+		{
+			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c_ProcessStart).count();
+		}
+
 		// ---------------------------------------------------------------------
 		// Shared editor lighting.
 		//
@@ -243,13 +254,15 @@ namespace FoundryEditor
 	    , m_Scene(std::make_unique<Scene>())
 	    , m_EditorCamera(std::make_unique<EditorCamera>())
 	{
+		FZ_LOG_INFO("startup: Device/Renderer/Scene constructed in {:.0f} ms", ElapsedMs());
+
 		// Assets resolve against the repository root, which is the project path
 		// the tests use as well; the editor binary lives three levels below it.
 		if (FileSystem::GetProjectPath().empty())
 			FileSystem::SetProjectPath(std::filesystem::current_path());
 
 		m_Scene->GetAudioDevice().Initialise();
-
+		FZ_LOG_INFO("startup: audio initialised at {:.0f} ms", ElapsedMs());
 
 		m_Renderer->SetDirectionalLight(c_LightDirection, c_LightIntensity, c_LightColor);
 
@@ -258,10 +271,12 @@ namespace FoundryEditor
 		const std::filesystem::path environment = FileSystem::Resolve("assets/hdris/qwantani_puresky_1k.hdr");
 		if (!m_Renderer->LoadEnvironment(environment))
 			FZ_LOG_WARN("Environment map '{}' not found; lighting falls back to the directional light", environment.string());
+		FZ_LOG_INFO("startup: environment loaded at {:.0f} ms", ElapsedMs());
 
 		RefreshContentDirectory();
 		InitOverlay();
 		RegisterAutomationBindings();
+		FZ_LOG_INFO("startup: overlay and automation ready at {:.0f} ms", ElapsedMs());
 
 		FZ_LOG_INFO("Foundry editor ready");
 	}

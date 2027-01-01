@@ -3,10 +3,13 @@
 #include "Foundry/Core/Events.h"
 #include "Foundry/Core/FileSystem.h"
 #include "Foundry/Core/Log.h"
+#include "Foundry/Core/Parallel.h"
 #include "Foundry/Core/Time.h"
 #include "Foundry/Core/UUID.h"
 
+#include <atomic>
 #include <filesystem>
+#include <vector>
 
 TEST_CASE("Log level filtering", "[log]")
 {
@@ -109,4 +112,61 @@ TEST_CASE("Event bus delivers, unsubscribes and isolates types", "[events]")
 	    });
 	Foundry::GetEventBus<OtherEvent>().Publish({});
 	REQUIRE(isolated == 1);
+}
+
+TEST_CASE("ParallelFor visits every index exactly once", "[parallel]")
+{
+	// Repeated on purpose: a scheduling race one pass hides is a scheduling
+	// race that still loses in the field.
+	for (int attempt = 0; attempt < 20; ++attempt)
+	{
+		constexpr uint32_t count = 1000;
+		std::vector<uint32_t> hits(count, 0);
+
+		Foundry::ParallelFor(count,
+		                     [&hits](uint32_t index)
+		                     {
+			                     hits[index] += 1;
+		                     });
+
+		for (uint32_t index = 0; index < count; ++index)
+			REQUIRE(hits[index] == 1);
+	}
+}
+
+TEST_CASE("ParallelFor pairs each index with the right body invocation", "[parallel]")
+{
+	constexpr uint32_t count = 512;
+	std::vector<uint32_t> squares(count, 0);
+
+	Foundry::ParallelFor(count,
+	                     [&squares](uint32_t index)
+	                     {
+		                     squares[index] = index * index;
+	                     });
+
+	for (uint32_t index = 0; index < count; ++index)
+		REQUIRE(squares[index] == index * index);
+}
+
+TEST_CASE("ParallelFor handles empty and single-index ranges", "[parallel]")
+{
+	std::atomic<uint32_t> calls{0};
+	std::atomic<uint32_t> lastSeen{0xFFFFFFFFu};
+
+	Foundry::ParallelFor(0,
+	                     [&calls](uint32_t)
+	                     {
+		                     calls.fetch_add(1);
+	                     });
+	REQUIRE(calls.load() == 0);
+
+	Foundry::ParallelFor(1,
+	                     [&calls, &lastSeen](uint32_t index)
+	                     {
+		                     calls.fetch_add(1);
+		                     lastSeen.store(index);
+	                     });
+	REQUIRE(calls.load() == 1);
+	REQUIRE(lastSeen.load() == 0);
 }

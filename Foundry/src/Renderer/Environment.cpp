@@ -6,12 +6,14 @@
 
 #include <Foundry/Core/FileSystem.h>
 #include <Foundry/Core/Log.h>
+#include <Foundry/Core/Parallel.h>
 #include <Foundry/Renderer/Device.h>
 
 #include <stb_image.h>
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace Foundry
 {
@@ -20,6 +22,11 @@ namespace Foundry
 		constexpr float c_Pi = 3.14159265358979323846f;
 		// pi * (3 - sqrt(5)); std::sqrt is only constexpr from C++23.
 		constexpr float c_GoldenAngle = 2.39996322972865332f;
+
+		// Monte Carlo samples per prefiltered texel. GeneratePrefiltered drops
+		// to one on the smoothest mip, where the GGX integral is degenerate and
+		// every extra sample would fetch the same texel anyway.
+		constexpr uint32_t c_PrefilteredSamples = 256;
 
 		// Cube-face bases in Vulkan face order: +X, -X, +Y, -Y, +Z, -Z.
 		struct FaceBasis
@@ -35,7 +42,7 @@ namespace Foundry
 		    {{1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 0.0f}},
 		    {{1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, -1.0f, 0.0f}},
 		    {{1.0f, 0.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}},
-		    {{-1.0f, 0.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}},
+		    {{-1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}},
 		};
 
 		glm::vec3 FaceDirection(const FaceBasis& basis, uint32_t x, uint32_t y, uint32_t size)
@@ -149,51 +156,65 @@ namespace Foundry
 		m_IrradianceMap = CreateCubeTexture("IrradianceMap", c_IrradianceSize, 1);
 
 		const uint32_t samples = 512;
-		std::vector<float> faceData(static_cast<size_t>(c_IrradianceSize) * c_IrradianceSize * 4);
+
+		// One buffer per face, all allocated up front: rows of the same face
+		// are filled concurrently, so no buffer may resize mid-loop, and the
+		// upload below can only start once every row of that face is finished.
+		std::vector<std::vector<float>> faceData(
+		    6, std::vector<float>(static_cast<size_t>(c_IrradianceSize) * c_IrradianceSize * 4));
+
+		// A row is the unit of work. Six faces times 32 rows is fine-grained
+		// enough to keep every thread supplied, and two rows never share a
+		// texel, so their writes cannot interleave.
+		const uint32_t rowCount = 6 * c_IrradianceSize;
+
+		ParallelFor(rowCount,
+		            [this, &faceData, samples](uint32_t task)
+		            {
+			            const uint32_t face = task / c_IrradianceSize;
+			            const uint32_t y = task % c_IrradianceSize;
+			            std::vector<float>& buffer = faceData[face];
+
+			            for (uint32_t x = 0; x < c_IrradianceSize; ++x)
+			            {
+				            const glm::vec3 normal = FaceDirection(c_FaceBases[face], x, y, c_IrradianceSize);
+
+				            glm::vec3 tangent;
+				            glm::vec3 bitangent;
+				            TangentBasis(normal, tangent, bitangent);
+
+				            // Cosine-weighted hemisphere average, i.e. E / pi, which is
+				            // what pbr.frag multiplies the diffuse albedo with.
+				            glm::vec3 accumulation;
+				            for (uint32_t sample = 0; sample < samples; ++sample)
+				            {
+					            const float u1 = (static_cast<float>(sample) + 0.5f) / static_cast<float>(samples);
+					            const float cosTheta = std::sqrt(1.0f - u1);
+					            const float sinTheta = std::sqrt(u1);
+					            const float phi = GoldenPhi(sample);
+
+					            const glm::vec3 direction =
+					                glm::normalize(tangent * (sinTheta * std::cos(phi)) +
+					                               bitangent * (sinTheta * std::sin(phi)) + normal * cosTheta);
+
+					            const EquirectPixel radiance = SampleEquirect(direction);
+					            accumulation += glm::vec3(radiance.R, radiance.G, radiance.B);
+				            }
+				            accumulation /= static_cast<float>(samples);
+
+				            const size_t offset = static_cast<size_t>(y) * c_IrradianceSize * 4 + static_cast<size_t>(x) * 4;
+				            buffer[offset] = accumulation.x;
+				            buffer[offset + 1] = accumulation.y;
+				            buffer[offset + 2] = accumulation.z;
+				            buffer[offset + 3] = 1.0f;
+			            }
+		            });
 
 		nvrhi::CommandListHandle commandList = device->createCommandList();
 		commandList->open();
 		for (uint32_t face = 0; face < 6; ++face)
-		{
-			for (uint32_t y = 0; y < c_IrradianceSize; ++y)
-			{
-				for (uint32_t x = 0; x < c_IrradianceSize; ++x)
-				{
-					const glm::vec3 normal = FaceDirection(c_FaceBases[face], x, y, c_IrradianceSize);
-
-					glm::vec3 tangent;
-					glm::vec3 bitangent;
-					TangentBasis(normal, tangent, bitangent);
-
-					// Cosine-weighted hemisphere average, i.e. E / pi, which is
-					// what pbr.frag multiplies the diffuse albedo with.
-					glm::vec3 accumulation;
-					for (uint32_t sample = 0; sample < samples; ++sample)
-					{
-						const float u1 = (static_cast<float>(sample) + 0.5f) / static_cast<float>(samples);
-						const float cosTheta = std::sqrt(1.0f - u1);
-						const float sinTheta = std::sqrt(u1);
-						const float phi = GoldenPhi(sample);
-
-						const glm::vec3 direction = glm::normalize(tangent * (sinTheta * std::cos(phi)) +
-						                                           bitangent * (sinTheta * std::sin(phi)) + normal * cosTheta);
-
-						const EquirectPixel radiance = SampleEquirect(direction);
-						accumulation += glm::vec3(radiance.R, radiance.G, radiance.B);
-					}
-					accumulation /= static_cast<float>(samples);
-
-					const size_t offset = static_cast<size_t>(y) * c_IrradianceSize * 4 + static_cast<size_t>(x) * 4;
-					faceData[offset] = accumulation.x;
-					faceData[offset + 1] = accumulation.y;
-					faceData[offset + 2] = accumulation.z;
-					faceData[offset + 3] = 1.0f;
-				}
-			}
-
-			commandList->writeTexture(m_IrradianceMap.Get(), face, 0, faceData.data(),
+			commandList->writeTexture(m_IrradianceMap.Get(), face, 0, faceData[face].data(),
 			                          static_cast<size_t>(c_IrradianceSize) * 4 * sizeof(float));
-		}
 		commandList->close();
 		device->executeCommandList(commandList.Get());
 	}
@@ -204,61 +225,103 @@ namespace Foundry
 
 		m_PrefilteredMap = CreateCubeTexture("PrefilteredMap", c_PrefilteredSize, c_PrefilteredMipLevels);
 
-		const uint32_t samples = 256;
-		std::vector<float> faceData(static_cast<size_t>(c_PrefilteredSize) * c_PrefilteredSize * 4);
+		// Every (mip, face) pair owns one buffer, and every row of a face is a
+		// task of its own, so a 128x128 face is split into 128 units of work
+		// rather than being one task 256x the size of an 8x8 face's. Without
+		// that split the largest mip would dominate the schedule and the other
+		// threads would finish early and wait.
+		struct FaceUpload
+		{
+			uint32_t Face;
+			uint32_t Mip;
+			uint32_t Size;
+			uint32_t BufferIndex;
+		};
 
-		nvrhi::CommandListHandle commandList = device->createCommandList();
-		commandList->open();
+		struct RowTask
+		{
+			uint32_t Face;
+			uint32_t Y;
+			uint32_t Size;
+			uint32_t BufferIndex;
+			uint32_t Mip;
+		};
+
+		std::vector<FaceUpload> uploads;
+		std::vector<RowTask> rows;
+		std::vector<std::vector<float>> buffers;
+
 		for (uint32_t mip = 0; mip < c_PrefilteredMipLevels; ++mip)
 		{
 			const uint32_t size = c_PrefilteredSize >> mip;
-			const float roughness = static_cast<float>(mip) / static_cast<float>(c_PrefilteredMipLevels - 1);
-			const float alpha = roughness * roughness;
-
 			for (uint32_t face = 0; face < 6; ++face)
 			{
+				buffers.emplace_back(static_cast<size_t>(size) * size * 4);
+				const uint32_t bufferIndex = static_cast<uint32_t>(buffers.size()) - 1;
+
+				uploads.push_back(FaceUpload{face, mip, size, bufferIndex});
 				for (uint32_t y = 0; y < size; ++y)
-				{
-					for (uint32_t x = 0; x < size; ++x)
-					{
-						const glm::vec3 normal = FaceDirection(c_FaceBases[face], x, y, size);
-
-						glm::vec3 tangent;
-						glm::vec3 bitangent;
-						TangentBasis(normal, tangent, bitangent);
-
-						// GGX-prefiltered mean radiance: importance-sample the
-						// VNDF around the normal and average the reflected radiance.
-						glm::vec3 accumulation;
-						for (uint32_t sample = 0; sample < samples; ++sample)
-						{
-							const float u = (static_cast<float>(sample) + 0.5f) / static_cast<float>(samples);
-							const float cosTheta = std::sqrt((1.0f - u) / (1.0f + (alpha * alpha - 1.0f) * u));
-							const float sinTheta = std::sqrt(std::max(0.0f, 1.0f - cosTheta * cosTheta));
-							const float phi = GoldenPhi(sample);
-
-							const glm::vec3 halfVector =
-							    glm::normalize(tangent * (sinTheta * std::cos(phi)) + bitangent * (sinTheta * std::sin(phi)) +
-							                   normal * cosTheta);
-							const glm::vec3 reflection = glm::reflect(-normal, halfVector);
-
-							const EquirectPixel radiance = SampleEquirect(reflection);
-							accumulation += glm::vec3(radiance.R, radiance.G, radiance.B);
-						}
-						accumulation /= static_cast<float>(samples);
-
-						const size_t offset = static_cast<size_t>(y) * size * 4 + static_cast<size_t>(x) * 4;
-						faceData[offset] = accumulation.x;
-						faceData[offset + 1] = accumulation.y;
-						faceData[offset + 2] = accumulation.z;
-						faceData[offset + 3] = 1.0f;
-					}
-				}
-
-				commandList->writeTexture(m_PrefilteredMap.Get(), face, mip, faceData.data(),
-				                          static_cast<size_t>(size) * 4 * sizeof(float));
+					rows.push_back(RowTask{face, y, size, bufferIndex, mip});
 			}
 		}
+
+		ParallelFor(static_cast<uint32_t>(rows.size()),
+		            [&](uint32_t task)
+		            {
+			            const RowTask row = rows[task];
+			            std::vector<float>& buffer = buffers[row.BufferIndex];
+
+			            const float roughness = static_cast<float>(row.Mip) / static_cast<float>(c_PrefilteredMipLevels - 1);
+			            const float alpha = roughness * roughness;
+
+			            // The smoothest mip is roughness 0, i.e. alpha 0, which collapses
+			            // the VNDF sample: cosTheta reduces to sqrt((1 - u) / (1 - u)) = 1
+			            // and sinTheta to 0 for every u, so every sample reflects the
+			            // normal onto itself. One fetch is the same average, up to the
+			            // floating-point order of the sum.
+			            const uint32_t samples = alpha > 0.0f ? c_PrefilteredSamples : 1;
+
+			            for (uint32_t x = 0; x < row.Size; ++x)
+			            {
+				            const glm::vec3 normal = FaceDirection(c_FaceBases[row.Face], x, row.Y, row.Size);
+
+				            glm::vec3 tangent;
+				            glm::vec3 bitangent;
+				            TangentBasis(normal, tangent, bitangent);
+
+				            // GGX-prefiltered mean radiance: importance-sample the
+				            // VNDF around the normal and average the reflected radiance.
+				            glm::vec3 accumulation;
+				            for (uint32_t sample = 0; sample < samples; ++sample)
+				            {
+					            const float u = (static_cast<float>(sample) + 0.5f) / static_cast<float>(samples);
+					            const float cosTheta = std::sqrt((1.0f - u) / (1.0f + (alpha * alpha - 1.0f) * u));
+					            const float sinTheta = std::sqrt(std::max(0.0f, 1.0f - cosTheta * cosTheta));
+					            const float phi = GoldenPhi(sample);
+
+					            const glm::vec3 halfVector =
+					                glm::normalize(tangent * (sinTheta * std::cos(phi)) +
+					                               bitangent * (sinTheta * std::sin(phi)) + normal * cosTheta);
+					            const glm::vec3 reflection = glm::reflect(-normal, halfVector);
+
+					            const EquirectPixel radiance = SampleEquirect(reflection);
+					            accumulation += glm::vec3(radiance.R, radiance.G, radiance.B);
+				            }
+				            accumulation /= static_cast<float>(samples);
+
+				            const size_t offset = static_cast<size_t>(row.Y) * row.Size * 4 + static_cast<size_t>(x) * 4;
+				            buffer[offset] = accumulation.x;
+				            buffer[offset + 1] = accumulation.y;
+				            buffer[offset + 2] = accumulation.z;
+				            buffer[offset + 3] = 1.0f;
+			            }
+		            });
+
+		nvrhi::CommandListHandle commandList = device->createCommandList();
+		commandList->open();
+		for (const FaceUpload& upload : uploads)
+			commandList->writeTexture(m_PrefilteredMap.Get(), upload.Face, upload.Mip, buffers[upload.BufferIndex].data(),
+			                          static_cast<size_t>(upload.Size) * 4 * sizeof(float));
 		commandList->close();
 		device->executeCommandList(commandList.Get());
 	}
@@ -279,66 +342,74 @@ namespace Foundry
 		const uint32_t samples = 512;
 		std::vector<float> data(static_cast<size_t>(c_BrdfLutSize) * c_BrdfLutSize * 4);
 
-		for (uint32_t y = 0; y < c_BrdfLutSize; ++y)
-		{
-			const float roughness = (static_cast<float>(y) + 0.5f) / static_cast<float>(c_BrdfLutSize);
-			const float alpha = roughness * roughness;
+		// Every texel integrates against the same up-facing normal, so its
+		// tangent basis is identical across the whole 256x256 LUT. Deriving it
+		// once per row instead of per texel drops 65k normalize/cross pairs.
+		const glm::vec3 normal(0.0f, 1.0f, 0.0f);
+		glm::vec3 tangent;
+		glm::vec3 bitangent;
+		TangentBasis(normal, tangent, bitangent);
 
-			for (uint32_t x = 0; x < c_BrdfLutSize; ++x)
-			{
-				const float nDotV = (static_cast<float>(x) + 0.5f) / static_cast<float>(c_BrdfLutSize);
-				const glm::vec3 normal(0.0f, 1.0f, 0.0f);
-				const glm::vec3 view(std::sqrt(std::max(0.0f, 1.0f - nDotV * nDotV)), 0.0f, nDotV);
+		// Rows are independent and write disjoint spans of `data`.
+		ParallelFor(c_BrdfLutSize,
+		            [&](uint32_t y)
+		            {
+			            const float roughness = (static_cast<float>(y) + 0.5f) / static_cast<float>(c_BrdfLutSize);
+			            const float alpha = roughness * roughness;
 
-				glm::vec3 tangent;
-				glm::vec3 bitangent;
-				TangentBasis(normal, tangent, bitangent);
+			            for (uint32_t x = 0; x < c_BrdfLutSize; ++x)
+			            {
+				            const float nDotV = (static_cast<float>(x) + 0.5f) / static_cast<float>(c_BrdfLutSize);
+				            const glm::vec3 view(std::sqrt(std::max(0.0f, 1.0f - nDotV * nDotV)), 0.0f, nDotV);
 
-				// Split-sum BRDF integration over the cosine-weighted
-				// hemisphere, split into the F0 = 0 and F0 = 1 terms so that
-				// pbr.frag can combine them with the material's f0.
-				float a = 0.0f;
-				float b = 0.0f;
-				for (uint32_t sample = 0; sample < samples; ++sample)
-				{
-					const float u1 = (static_cast<float>(sample) + 0.5f) / static_cast<float>(samples);
-					const float cosTheta = std::sqrt(1.0f - u1);
-					const float sinTheta = std::sqrt(u1);
-					const float phi = GoldenPhi(sample);
+				            // Split-sum BRDF integration over the cosine-weighted
+				            // hemisphere, split into the F0 = 0 and F0 = 1 terms so that
+				            // pbr.frag can combine them with the material's f0.
+				            float a = 0.0f;
+				            float b = 0.0f;
+				            for (uint32_t sample = 0; sample < samples; ++sample)
+				            {
+					            const float u1 = (static_cast<float>(sample) + 0.5f) / static_cast<float>(samples);
+					            const float cosTheta = std::sqrt(1.0f - u1);
+					            const float sinTheta = std::sqrt(u1);
+					            const float phi = GoldenPhi(sample);
 
-					const glm::vec3 light = glm::normalize(tangent * (sinTheta * std::cos(phi)) +
-					                                       bitangent * (sinTheta * std::sin(phi)) + normal * cosTheta);
-					const glm::vec3 halfVector = glm::normalize(view + light);
+					            const glm::vec3 light =
+					                glm::normalize(tangent * (sinTheta * std::cos(phi)) +
+					                               bitangent * (sinTheta * std::sin(phi)) + normal * cosTheta);
+					            const glm::vec3 halfVector = glm::normalize(view + light);
 
-					const float nDotH = std::max(glm::dot(normal, halfVector), 0.0f);
-					const float vDotH = std::max(glm::dot(view, halfVector), 0.0f);
-					const float nDotL = std::max(glm::dot(normal, light), 0.0f);
-					if (nDotL <= 0.0f)
-						continue;
+					            const float nDotH = std::max(glm::dot(normal, halfVector), 0.0f);
+					            const float vDotH = std::max(glm::dot(view, halfVector), 0.0f);
+					            const float nDotL = std::max(glm::dot(normal, light), 0.0f);
+					            if (nDotL <= 0.0f)
+						            continue;
 
-					const float f90 = std::pow(1.0f - vDotH, 5.0f);
+					            const float f90 = std::pow(1.0f - vDotH, 5.0f);
 
-					// Smith visibility with the Schlick-GGX approximation. The
-					// light-side term cancels against f's 1 / nDotL, leaving
-					// nDotL * (1 - k) + k in the denominator.
-					const float k = alpha * 0.5f;
-					const float gView = nDotV / (nDotV * (1.0f - k) + k);
+					            // Smith visibility with the Schlick-GGX approximation. The
+					            // light-side term cancels against f's 1 / nDotL, leaving
+					            // nDotL * (1 - k) + k in the denominator.
+					            const float k = alpha * 0.5f;
+					            const float gView = nDotV / (nDotV * (1.0f - k) + k);
 
-					const float denominator = c_Pi * nDotH * nDotH * ((alpha * alpha - 1.0f) * nDotH * nDotH + 1.0f);
-					const float distribution = (alpha * alpha) / (denominator * denominator + 0.0000001f);
+					            const float denominator =
+					                c_Pi * nDotH * nDotH * ((alpha * alpha - 1.0f) * nDotH * nDotH + 1.0f);
+					            const float distribution = (alpha * alpha) / (denominator * denominator + 0.0000001f);
 
-					const float scale = c_Pi * distribution * gView / (4.0f * nDotV * (nDotL * (1.0f - k) + k) + 0.0000001f);
-					a += scale * (1.0f - f90);
-					b += scale * f90;
-				}
+					            const float scale =
+					                c_Pi * distribution * gView / (4.0f * nDotV * (nDotL * (1.0f - k) + k) + 0.0000001f);
+					            a += scale * (1.0f - f90);
+					            b += scale * f90;
+				            }
 
-				const size_t offset = static_cast<size_t>(y) * c_BrdfLutSize * 4 + static_cast<size_t>(x) * 4;
-				data[offset] = a / static_cast<float>(samples);
-				data[offset + 1] = b / static_cast<float>(samples);
-				data[offset + 2] = 0.0f;
-				data[offset + 3] = 1.0f;
-			}
-		}
+				            const size_t offset = static_cast<size_t>(y) * c_BrdfLutSize * 4 + static_cast<size_t>(x) * 4;
+				            data[offset] = a / static_cast<float>(samples);
+				            data[offset + 1] = b / static_cast<float>(samples);
+				            data[offset + 2] = 0.0f;
+				            data[offset + 3] = 1.0f;
+			            }
+		            });
 
 		nvrhi::CommandListHandle commandList = device->createCommandList();
 		commandList->open();
