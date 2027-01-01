@@ -16,20 +16,23 @@ any mouse input.
 - **Engine core** — C++20 static library; CMake + Ninja on all platforms;
   code style derived from [TheCherno/Hazel](https://github.com/TheCherno/Hazel).
 - **Scene/ECS** — entt-based entities and components, JSON scene
-  serialization, prefabs.
+  serialization.
 - **Renderer** — nvrhi (Vulkan): PBR metallic-roughness materials, IBL from
   Poly Haven HDRIs, soft shadow maps, SSAO, HDR pipeline with tonemapping,
   glTF mesh import (cgltf).
 - **Physics** — Jolt rigid bodies, authored via components, controlled from
   scripts.
 - **Scripting** — Lua 5.4 (sol2): per-entity scripts with
-  `OnCreate`/`OnUpdate`/`OnDestroy`, entity spawn/destroy, prefab spawning.
+  `OnCreate`/`OnUpdate`/`OnDestroy`, entity spawn/destroy.
 - **Audio** — miniaudio: sound effects and 3D positional audio.
 - **Editor** — ImGui + ImGuizmo: hierarchy, inspector, content browser,
   viewport gizmos, play/stop, export — plus a full automation API
   (Lua console + CLI flags) for AI-driven workflows.
 - **Testing** — Catch2 unit tests for every module plus an all-features
   test scene, all headless and automated.
+
+Planned: JSON prefab assets (reusable entity templates) and an asset
+management layer.
 
 ## Building
 
@@ -48,11 +51,18 @@ Presets: `debug` (Debug), `release` (RelWithDebInfo), `ci`.
 ## Running
 
 ```bash
-./build/debug/bin/FoundryEditor --project projects/project.json
-./build/debug/bin/FoundryRuntime --project projects/project.json
+./build/debug/bin/FoundryEditor.exe --project projects/test
+./build/debug/bin/FoundryRuntime.exe --project projects/test --frames 90
 ```
 
-The editor supports `--script <file.lua>` and `--headless` for automation.
+`--project` accepts either a project directory or a path to its
+`project.json`; a directory is shorthand for the manifest inside it, so
+both executables take the same argument.
+
+Both support `--script <file.lua>`, `--headless` and `--width`/`--height`.
+The runtime additionally takes `--frames <count>`, which bounds the run so
+a headless smoke test terminates by itself. The editor has no frame bound
+and runs until closed, so bound it externally when scripting it.
 
 ## Repository layout
 
@@ -61,9 +71,8 @@ Foundry/          Core engine static library (Core, Scene, Renderer,
                   Physics, Scripting, Audio, Assets modules)
 FoundryEditor/    Editor executable
 FoundryRuntime/   Runtime executable
-shaders/          GLSL shader sources
 tests/            Catch2 unit tests + all-features test scene
-assets/           HDRIs, models, textures, audio, scenes
+assets/           HDRIs, models, textures, audio and GLSL shaders
 projects/         Game projects (project.json + scenes + scripts)
 vendor/           Vendored dependencies (Lua, miniaudio, stb, ImGuizmo)
 cmake/            Dependency pins (FoundryDependencies.cmake)

@@ -49,7 +49,21 @@ ctest --test-dir build/debug --output-on-failure
   `build/<preset>`.
 - Wipe `build/` whenever preset or toolchain behavior changes.
 - `CONFIGURE_DEPENDS` GLOB re-runs configure when sources are added
-  mid-build; batch source additions between builds.
+  mid-build; batch source additions between builds. A new test `.cpp`
+  therefore costs no CMake edit.
+- **Use `--parallel 6` after touching headers.** At ninja's default
+  parallelism the C: drive (chronically ~98 % full) exhausts virtual memory
+  and the build dies with `C3859: Failed to create virtual memory for PCH`
+  plus `C1076: compiler limit: internal heap limit reached`. That is a
+  resource failure, not a code defect — read the message, not the exit code.
+- **A zero-warning incremental build is not a `/W4` claim.** To make the
+  claim real, force the recompile first:
+  `find Foundry FoundryEditor FoundryRuntime tests -name '*.cpp' -o -name '*.h' -o -name '*.inl' | xargs touch`
+- Native Windows tools (git, clang-format, node) do not resolve MSYS
+  `/tmp/...`; pass `C:/Users/qntme/AppData/Local/Temp/...` instead.
+- A PATH list joined with **semicolons** merges every directory after the
+  first into one entry. The symptom is `diff`/`grep`/`tail` vanishing and a
+  whole turn spent on a false verdict, not a build failure.
 
 ## Repository layout
 
@@ -83,6 +97,61 @@ ctest --test-dir build/debug --output-on-failure
   headless `Foundry::Window` → `Foundry::Device` → `GetDevice()`.
 - Tests resolve assets via `FOUNDRY_TEST_SOURCE_DIR` +
   `FileSystem::SetProjectPath`.
+- A Catch2 name filter needs a **trailing wildcard**: `"ProjectExporter"`
+  matches nothing and reports `No tests ran`, while `ctest` still runs them
+  all. Prefer `ctest --test-dir build/debug` and read
+  `build/debug/Testing/Temporary/LastTest.log` for failures.
+
+## Export
+
+`File > Export Project...` (and the `ExportProject` automation binding)
+bakes a project into a distributable folder: the runtime executable, the
+loader DLLs beside it, and every content directory.
+
+The layout rule is that **each source directory keeps its position relative
+to the common root** of the project and its content directories. Every
+project-relative path therefore stays valid untouched and no path rewriting
+happens anywhere — a manifest's `"../../assets"` resolves inside the export
+exactly as it does in the source tree. Do not "simplify" this by rewriting
+asset paths; the whole point is that there are none.
+
+The exporter is pure filesystem logic in the core library so the test suite
+asserts on it directly; the editor only supplies UI. A missing runtime
+executable degrades the export to content-only rather than failing it.
+
+Three defects here are worth not repeating, because each produced a *green
+build and a passing-looking export*:
+
+- `FindCommonRoot` built the root by appending path components. On Windows
+  the root name and root directory are separate elements, so `C:` + `Users`
+  becomes `C:Users` — a root-relative path matching nothing, which sent
+  every copy somewhere unrecognisable. Walk **up** with `parent_path()`.
+- `CopyTree` mirrored `entry.path().filename()`, flattening every
+  subdirectory into the destination root. Mirror the path **relative to
+  source** instead, or the tree's shape — the entire point — is lost.
+- `recursive_directory_iterator(entry).disable_recursion_pending()` prunes
+  a **temporary**. Use an explicit iterator or the pruning never happens.
+
+One symptom, three causes: re-run the failing test after *each* fix rather
+than assuming the first was sufficient.
+
+## Automation API
+
+The editor exposes its Lua surface through `RegisterAutomationBindings` —
+currently **18 bindings**: `OpenProject`, `SaveProject`, `ExportProject`,
+`Log`, `Play`, `Stop`, `IsPlaying`, `GetEntity`, `GetEntities`,
+`SelectEntity`, `RenameEntity`, `SetPosition`, `SetRotation`, `SetScale`,
+`AddMeshRenderer`, `AddRigidBody`, `AddAudioSource`, `AddScript`.
+
+The one gap that matters: **`EditorApplication::CreateEntity` exists as a
+C++ method but has no Lua binding**, and neither does `DestroyEntity`. The
+scene-building machinery is therefore already there and only the `sol`
+wrapper is missing — building a sample game from scratch is a binding
+exercise, not an engine feature.
+
+A headless editor run has **no frame bound**: it runs until the window
+closes, so bound it with an external `timeout` when driving it from a
+script. The runtime's `--frames` is the model to copy if that ever changes.
 
 ## Pitfalls
 
@@ -114,5 +183,14 @@ ctest --test-dir build/debug --output-on-failure
 - Branch `main`. Conventional, descriptive commits.
 - Code review before committing: style compliance, production quality,
   tests passing.
-- GitHub auth is device-flow only (`gh auth login --web`); the one-time
-  code expires after ~15 minutes.
+- GitHub auth uses a **classic PAT** piped to `gh auth login --with-token`
+  (scopes `repo`, `workflow`, `read:org`, `read:user`). Device flow
+  (`gh auth login --web`) is the fallback; a fine-grained PAT is the worse
+  fit because it has to name target repos in advance.
+- `gh repo create` requires an explicit `--public`/`--private`/`--internal`.
+  Without one it prints its help text and exits **0**, so confirm with
+  `git remote -v` rather than trusting the exit code.
+- The token may carry only `read:user`, so `gh api user/emails` 404s; build
+  the noreply address as `<id>+<login>@users.noreply.github.com` from
+  `gh api user --jq .id`.
+- A commit is not a push.
