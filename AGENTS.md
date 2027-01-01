@@ -1,0 +1,118 @@
+# AGENTS.md — Foundry
+
+Concrete development guidelines for this repository.
+
+## What Foundry is
+
+A production-grade, straightforward 3D game engine for Windows, macOS and
+Linux (Ubuntu 24+). Stable, fully tested, real-world deployable — no hacks,
+no shortcuts. Three products:
+
+- **Foundry** — static core engine library (renderer, ECS, physics,
+  scripting, audio, file services).
+- **FoundryEditor** — standalone editor. Authors games; fully automatable
+  by AI agents (hierarchy/inspector/content browser/viewport, gizmos,
+  play/stop, export).
+- **FoundryRuntime** — distributable game executable. Loads a project and
+  runs with no editing ability.
+
+Stack: C++20 · CMake + Ninja · MSVC v143 (Windows) / Clang / GCC ·
+GLFW · nvrhi with the Vulkan backend on every platform · Vulkan-Loader ·
+glm · EnTT · Jolt Physics · Lua 5.4 via sol2 · miniaudio · ImGui +
+ImGuizmo · nlohmann/json · cgltf · glslang · Catch2.
+
+## Ground rules
+
+1. Work autonomously. Ask only when the answer changes what gets built.
+2. Never reference code outside this repository.
+3. Every feature ships Catch2 unit tests; `ctest` must pass before commit.
+4. Production-grade: no hacks, no shortcuts, no dead code.
+5. Style is `.clang-format` (Hazel-derived): Allman braces, tabs,
+   PascalCase types/functions, `m_`/`s_` members, `FZ_` macros,
+   `#pragma once`, `namespace Foundry`, public before private.
+   `/W4` + `-Wall -Wextra` stay clean.
+
+## Build and test
+
+CMake and Ninja come from WinGet and are NOT on the default PATH:
+
+```bash
+export PATH="/c/Program Files/CMake/bin:/c/Users/qntme/AppData/Local/Microsoft/WinGet/Packages/Ninja-build.Ninja_Microsoft.Winget.Source_8wekyb3d8bbwe:$PATH"
+cmake --preset debug
+cmake --build build/debug
+ctest --test-dir build/debug --output-on-failure
+```
+
+- MSVC v143 is enforced by `cmake/FoundryMSVC.cmake` (vswhere → vcvars64 →
+  environment import, idempotent via a `VCINSTALLDIR` guard).
+- Presets: debug / release / ci — all Ninja, out-of-tree under
+  `build/<preset>`.
+- Wipe `build/` whenever preset or toolchain behavior changes.
+- `CONFIGURE_DEPENDS` GLOB re-runs configure when sources are added
+  mid-build; batch source additions between builds.
+
+## Repository layout
+
+- `Foundry/` — core engine: `include/Foundry/**` public headers,
+  `src/**` implementations (Core, Platform, Renderer, Scene, Physics,
+  Scripting, Audio).
+- `FoundryEditor/`, `FoundryRuntime/` — the two executables.
+- `tests/` — Catch2 test suite (ctest-discoverable).
+- `cmake/` — dependency pins (`FoundryDependencies.cmake`) and the MSVC
+  toolchain helper.
+- `vendor/` — pinned single-header/single-file dependencies (Lua, stb,
+  miniaudio, ImGuizmo).
+- `assets/` — shaders, models, textures, HDRI, audio used by tests and
+  the test scene.
+- `projects/` — sample project files.
+
+## Engine conventions
+
+- ECS: `Scene` owns an `entt::registry` plus `EntityInfo{handle, UUID,
+  name}` per entity; components are constructed `(Scene&, entt::entity)`;
+  add them via `Entity::AddComponent<T>(...)`. `Entity` is a value handle;
+  validity comes from the registry (handles get recycled).
+- Components stored in EnTT must be move-assignable — EnTT instantiates
+  `swap_and_pop`; no `= delete` copy ops without defaulted moves.
+- Serialization: register with `Scene::RegisterComponentType<T>("Tag")`;
+  the tag is the stable JSON key; UUIDs are minted at `CreateEntity`.
+- Scripting: Lua 5.4 via sol2; scripts implement OnCreate/OnUpdate/OnDestroy.
+- Logging `FZ_LOG_*` only; asserts `FZ_CORE_ASSERT` (engine) / `REQUIRE`
+  (tests); all paths through `FileSystem` (project-relative).
+- GPU-bearing tests build the device through the engine path:
+  headless `Foundry::Window` → `Foundry::Device` → `GetDevice()`.
+- Tests resolve assets via `FOUNDRY_TEST_SOURCE_DIR` +
+  `FileSystem::SetProjectPath`.
+
+## Pitfalls
+
+- Jolt has NO root CMakeLists: `SOURCE_SUBDIR Build`, samples/viewer OFF.
+- nvrhi is SHA-pinned; its Vulkan backend builds as the separate static
+  library `nvrhi_vk` — link it explicitly. `nvrhi/nvrhi.h` declares no
+  backend types; `nvrhi::vulkan::DeviceDesc` takes raw Vk handles.
+- The Vulkan loader is built from source (`Vulkan::Loader`, vulkan-1.lib +
+  vulkan-1.dll); the DLL must sit next to each executable that runs.
+- Vulkan headers come from nvrhi's fetched Vulkan-Headers as
+  `Vulkan::Headers` — PUBLIC (`Renderer/Device.h` includes vulkan headers).
+- glslang >= v16 ships no .gitmodules: `update_glslang_sources.py` clones
+  its dependencies at configure time (guarded); GLSLANG_TESTS/ENABLE_HLSL OFF.
+- cgltf >= v1.14 is header-only: exactly one TU defines CGLTF_IMPLEMENTATION.
+- Lua 5.4.9 has no `lbitlib.c`/`lopnames.c`: LUA_SOURCES = 32.
+- Catch2 v3: `Catch::Approx` needs `#include <catch2/catch_approx.hpp>`;
+  a top-level `||`/`&&` in REQUIRE needs one extra paren group.
+- MSVC parse recovery turns one bad header token into a cascade of bogus
+  member errors in every including TU — fix the first error, re-read.
+- sol2: `safe_script_file`'s error handler receives `lua_State*`;
+  `sol::table_proxy` has `.get<T>()`, not `.as<T>()`.
+- A failing build's tail is usually EnTT storage noise — grep `FAILED`,
+  `LNK2019`, `error C` to triage.
+- nvrhi one-shot uploads: `writeTexture` lives on `ICommandList`;
+  `createShader` takes raw SPIR-V; stage enum is `ShaderType::Pixel`.
+
+## Git
+
+- Branch `main`. Conventional, descriptive commits.
+- Code review before committing: style compliance, production quality,
+  tests passing.
+- GitHub auth is device-flow only (`gh auth login --web`); the one-time
+  code expires after ~15 minutes.

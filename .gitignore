@@ -1,0 +1,28 @@
+# Build directories
+build/
+out/
+cmake-build-*/
+
+# Exported games
+dist/
+
+# IDE / editor
+.vs/
+.vscode/
+.idea/
+*.user
+CMakeSettings.json
+.cache/
+compile_commands.json
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Python (asset generation scripts)
+__pycache__/
+*.pyc
+
+# Agent/tool scratch
+.hermes-tmp*/

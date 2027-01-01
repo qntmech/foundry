@@ -1,0 +1,27 @@
+#pragma once
+
+#include "Foundry/Core/Base.h"
+
+#include <filesystem>
+#include <string>
+
+namespace Foundry
+{
+	// Resolves project-relative asset paths. The project directory is set
+	// once at startup, before the first Resolve call.
+	class FileSystem
+	{
+	public:
+		static void SetProjectPath(const std::filesystem::path& path);
+		static const std::filesystem::path& GetProjectPath();
+
+		// Resolves `path` against the project directory; absolute paths pass
+		// through unchanged.
+		static std::filesystem::path Resolve(const std::filesystem::path& path);
+
+		static std::string ResolveString(const std::filesystem::path& path);
+
+		// Reads a whole file; returns an empty string when it cannot be opened.
+		static std::string ReadFile(const std::filesystem::path& path);
+	};
+}

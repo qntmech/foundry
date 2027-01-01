@@ -1,0 +1,11 @@
+{
+ "name": "Foundry Test Project",
+ "version": 1,
+ "scene": "scenes/test_scene.fscene.json",
+ "assetPaths": [
+  "../../assets"
+ ],
+ "settings": {
+  "startScript": "scripts/test_scene.lua"
+ }
+}
