@@ -1,5 +1,6 @@
 #include <Foundry/Scene/Scene.h>
 
+#include <Foundry/Assets/Prefab.h>
 #include <Foundry/Core/FileSystem.h>
 #include <Foundry/Core/Log.h>
 #include <Foundry/Scene/AudioSourceComponent.h>
@@ -187,35 +188,72 @@ namespace Foundry
 			return;
 
 		for (const auto& entityJson : json["entities"])
+			AppendEntityFromJson(entityJson, true);
+	}
+
+	// --- Prefabs -----------------------------------------------------------------
+
+	entt::entity Scene::AppendEntityFromJson(const nlohmann::json& entityJson, bool keepUuid)
+	{
+		const entt::entity handle = m_Registry.create();
+
+		UUID uuid = UUID::CreateRandom();
+		if (keepUuid && entityJson.contains("uuid"))
+			uuid = UUID(entityJson["uuid"].get<std::string>());
+
+		m_Entities.push_back(EntityInfo{handle, uuid, entityJson.value("name", "")});
+
+		if (!entityJson.contains("components"))
+			return handle;
+
+		for (const auto& componentJson : entityJson["components"])
 		{
-			const entt::entity handle = m_Registry.create();
-
-			UUID uuid = UUID::CreateRandom();
-			if (entityJson.contains("uuid"))
-				uuid = UUID(entityJson["uuid"].get<std::string>());
-
-			m_Entities.push_back(EntityInfo{handle, uuid, entityJson.value("name", "")});
-
-			if (!entityJson.contains("components"))
-				continue;
-
-			for (const auto& componentJson : entityJson["components"])
+			const std::string tag = componentJson.value("type", "");
+			const auto it = std::find_if(m_ComponentTypes.begin(), m_ComponentTypes.end(),
+			                             [&tag](const ComponentTypeEntry& type)
+			                             {
+			                             return type.tag == tag;
+			                             });
+			if (it == m_ComponentTypes.end())
 			{
-				const std::string tag = componentJson.value("type", "");
-				const auto it = std::find_if(m_ComponentTypes.begin(), m_ComponentTypes.end(),
-				                             [&tag](const ComponentTypeEntry& type)
-				                             {
-					                             return type.tag == tag;
-				                             });
-				if (it == m_ComponentTypes.end())
-				{
-					FZ_LOG_WARN("Unknown component type '{}' in scene; skipping", tag);
-					continue;
-				}
-
-				it->deserialize(*this, handle, componentJson.value("properties", nlohmann::json{}));
+				FZ_LOG_WARN("Unknown component type '{}' in scene; skipping", tag);
+				continue;
 			}
+
+			it->deserialize(*this, handle, componentJson.value("properties", nlohmann::json{}));
 		}
+
+		return handle;
+	}
+
+	std::vector<Entity> Scene::InstantiatePrefab(const Prefab& prefab, const glm::vec3& offset)
+	{
+		std::vector<Entity> created;
+		if (!prefab.IsValid())
+		{
+			FZ_LOG_WARN("InstantiatePrefab: '{}' is not a valid prefab", prefab.GetName());
+			return created;
+		}
+
+		const nlohmann::json& entities = prefab.GetEntities();
+		created.reserve(entities.size());
+
+		for (const auto& entityJson : entities)
+		{
+			const Entity entity(*this, AppendEntityFromJson(entityJson, false));
+
+			// Placement is an offset applied to every transform. The entity list
+			// is flat, so there is no root entity to parent the others to.
+			if (offset != glm::vec3{})
+			{
+				if (TransformComponent* const transform = entity.TryGetComponent<TransformComponent>())
+					transform->SetPosition(transform->GetPosition() + offset);
+			}
+
+			created.push_back(entity);
+		}
+
+		return created;
 	}
 
 	bool Scene::SaveToFile(const std::filesystem::path& path) const

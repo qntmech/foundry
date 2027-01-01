@@ -6,6 +6,7 @@
 #include <Foundry/Physics/PhysicsWorld.h>
 
 #include <entt/entt.hpp>
+#include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
@@ -19,6 +20,7 @@ namespace Foundry
 
 	class Entity;
 	class Component;
+	class Prefab;
 	class ScriptBindings;
 
 	// The scene owns an entity registry (EnTT) plus the per-entity metadata
@@ -53,6 +55,18 @@ namespace Foundry
 		void Deserialize(const nlohmann::json& json);
 		bool SaveToFile(const std::filesystem::path& path) const;
 		bool LoadFromFile(const std::filesystem::path& path);
+
+		// --- Prefabs ----------------------------------------------------------------
+		// Appends every entity a prefab declares and returns them in creation
+		// order. offset is added to each entity's transform, which is how a caller
+		// places the instance; an entity without a transform is left alone.
+		//
+		// Instances get fresh UUIDs rather than the document's: dropping the same
+		// prefab twice has to produce two entities the registry can tell apart,
+		// which reusing the prefab's UUIDs would not. Names are kept, since the
+		// scene already permits duplicates and a caller renaming an instance is
+		// the alternative.
+		std::vector<Entity> InstantiatePrefab(const Prefab& prefab, const glm::vec3& offset = glm::vec3{});
 
 		// --- Update dispatch --------------------------------------------------------
 		// Calls OnUpdate on every component of every entity, in registration order.
@@ -116,6 +130,11 @@ namespace Foundry
 
 		EntityInfo* FindEntityInfo(entt::entity handle);
 		const EntityInfo* FindEntityInfo(entt::entity handle) const;
+
+		// Builds one entity and its components from a serialized entity object.
+		// Shared by Deserialize, which keeps the document's UUID so a save/load
+		// round-trip preserves identity, and InstantiatePrefab, which does not.
+		entt::entity AppendEntityFromJson(const nlohmann::json& entityJson, bool keepUuid);
 
 		// Declared before m_Registry on purpose: members destroy in reverse
 		// declaration order, so the registry (and every Sound it holds) tears down

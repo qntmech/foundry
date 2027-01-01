@@ -12,6 +12,8 @@
 #include <imgui_internal.h>
 #include <ImGuizmo.h>
 
+#include <Foundry/Assets/AssetLibrary.h>
+#include <Foundry/Assets/Prefab.h>
 #include <Foundry/Audio/AudioDevice.h>
 #include <Foundry/Audio/Sound.h>
 #include <Foundry/Core/Base.h>
@@ -843,6 +845,42 @@ namespace FoundryEditor
 			                    AddScript(entity, path);
 		                    });
 
+		// Prefabs are the one asset kind with a loaded representation, so
+		// they are the one asset kind a script can place. Names come back
+		// as a table: sol2 hands a std::vector back as userdata, which Lua
+		// cannot iterate with ipairs.
+		state->set_function("GetPrefabNames",
+		                    [this, state]() -> sol::table
+		                    {
+			                    SyncAssetLibrary();
+
+			                    sol::table names = state->create_table();
+			                    std::size_t index = 1;
+			                    for (const Prefab& prefab : m_AssetLibrary.ListPrefabs())
+			                    {
+				                    names[index] = prefab.GetName();
+				                    ++index;
+			                    }
+
+			                    return names;
+		                    });
+
+		state->set_function("InstantiatePrefab",
+		                    [this](const std::string& name, float x, float y, float z) -> Entity
+		                    {
+			                    SyncAssetLibrary();
+
+			                    const Prefab* const prefab = m_AssetLibrary.LoadPrefab(name);
+			                    if (prefab == nullptr)
+			                    {
+				                    FZ_LOG_WARN("InstantiatePrefab: no prefab named '{}'", name);
+				                    return Entity{};
+			                    }
+
+			                    const std::vector<Entity> created = m_Scene->InstantiatePrefab(*prefab, glm::vec3(x, y, z));
+			                    return created.empty() ? Entity{} : created.front();
+		                    });
+
 		state->set_function("AddRigidBody",
 		                    [this](const Entity& entity, const std::string& shape, float width, float height, float depth)
 		                    {
@@ -972,6 +1010,28 @@ namespace FoundryEditor
 			if (std::find(m_ContentDirectories.begin(), m_ContentDirectories.end(), root) == m_ContentDirectories.end())
 				m_ContentDirectories.push_back(root);
 		}
+	}
+
+	void EditorApplication::SyncAssetLibrary()
+	{
+		// m_ContentDirectories is rewritten whenever a project opens or closes,
+		// and threading a refresh through every one of those sites is easier to
+		// get wrong than to check. The desired roots are compared against the
+		// ones the library was actually built from, so this is a no-op while
+		// they already agree and costs one directory walk when they do not.
+		std::vector<std::filesystem::path> desired;
+		desired.reserve(m_ContentDirectories.size());
+		for (const std::string& directory : m_ContentDirectories)
+			desired.push_back(FileSystem::Resolve(directory));
+
+		if (desired == m_AssetLibrary.GetSearchPaths())
+			return;
+
+		m_AssetLibrary.ClearSearchPaths();
+		for (const std::filesystem::path& root : desired)
+			m_AssetLibrary.AddSearchPath(root);
+
+		FZ_LOG_INFO("Asset library: {} prefab(s) under {} root(s)", m_AssetLibrary.Refresh(), desired.size());
 	}
 
 	// ---------------------------------------------------------------------------

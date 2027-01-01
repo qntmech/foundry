@@ -2,6 +2,7 @@
 
 #include "EditorCamera.h"
 
+#include <Foundry/Assets/AssetLibrary.h>
 #include <Foundry/Core/Application.h>
 #include <Foundry/Scene/Entity.h>
 #include <Foundry/Scene/Scene.h>
@@ -153,6 +154,9 @@ namespace FoundryEditor
 		glm::vec3 GetEntityWorldPosition(const Foundry::Entity& entity) const;
 		Foundry::glTFModel* LoadModel(const std::string& path);
 		void RefreshContentDirectory();
+		// Rebuilds m_AssetLibrary from m_ContentDirectories, but only when the
+		// roots actually changed -- see the definition.
+		void SyncAssetLibrary();
 		void RegisterAutomationBindings();
 
 		// MeshRendererComponent holds raw Texture pointers into the model's
@@ -210,6 +214,9 @@ namespace FoundryEditor
 		// Asset roots the content browser walks. A project may list several;
 		// each is resolved relative to the directory holding project.json.
 		std::vector<std::string> m_ContentDirectories;
+		// Prefab cache over m_ContentDirectories. Kept in step by
+		// SyncAssetLibrary rather than at every site that rewrites the roots.
+		Foundry::AssetLibrary m_AssetLibrary;
 
 		// Last observed framebuffer size. Resizes are detected by polling
 		// because the ImGui GLFW backend owns the window callbacks.

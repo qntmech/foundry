@@ -1,0 +1,28 @@
+{
+	"version": 1,
+	"name": "Cube",
+	"entities": [
+		{
+			"name": "Cube",
+			"components": [
+				{
+					"type": "Transform",
+					"properties": {
+						"position": [0.0, 0.5, 0.0],
+						"rotation": [0.0, 0.0, 0.0, 1.0],
+						"scale": [1.0, 1.0, 1.0]
+					}
+				},
+				{
+					"type": "MeshRenderer",
+					"properties": {
+						"meshAsset": "../../assets/models/cube.gltf",
+						"albedoFactor": [0.85, 0.85, 0.85, 1.0],
+						"metallicFactor": 0.0,
+						"roughnessFactor": 0.9
+					}
+				}
+			]
+		}
+	]
+}
